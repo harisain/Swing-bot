@@ -4,10 +4,13 @@ from flask import Flask
 TOKEN = os.environ["TELEGRAM_TOKEN"]
 CHAT_ID = os.environ["CHAT_ID"]
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "")
-PAIR = "BTCUSDT"
 TF = "5m"
-PAAS = 80
-DOOR = 150
+BASE = "https://fapi.binance.com"
+
+PAIRS = [
+    {"symbol": "BTCUSDT", "naam": "BTC", "paas": 80, "door": 150},
+    {"symbol": "XAUUSDT", "naam": "GOLD", "paas": 4, "door": 8},
+]
 
 app = Flask(__name__)
 
@@ -21,7 +24,7 @@ def ntfy(msg):
     try:
         requests.post(f"https://ntfy.sh/{NTFY_TOPIC}",
                       data=msg.encode("utf-8"),
-                      headers={"Title": "BTC Swing Alert", "Priority": "high"},
+                      headers={"Title": "Swing Alert", "Priority": "high"},
                       timeout=10)
     except Exception as e:
         print("ntfy error", e)
@@ -34,52 +37,16 @@ def telegram(msg):
     except Exception as e:
         print("Telegram error", e)
 
-level_info = {"zone": None, "level": None, "door_gaya": False,
-              "paas_bataya": False, "touch_bataya": False}
+def live_price(symbol):
+    r = requests.get(f"{BASE}/fapi/v1/ticker/price",
+                     params={"symbol": symbol}, timeout=5)
+    return float(r.json()["price"])
 
-def level_set(zone, level):
-    level_info.update({"zone": zone, "level": level, "door_gaya": False,
-                       "paas_bataya": False, "touch_bataya": False})
-    print("Naya level", zone, level)
-
-def level_clear():
-    level_info.update({"zone": None, "level": None, "door_gaya": False,
-                       "paas_bataya": False, "touch_bataya": False})
-
-def price_loop():
-    while True:
-        try:
-            if level_info["level"] is not None:
-                url = "https://data-api.binance.vision/api/v3/ticker/price"
-                price = float(requests.get(url, params={"symbol": PAIR}, timeout=5).json()["price"])
-                zone = level_info["zone"]
-                level = level_info["level"]
-
-                if zone == "GREEN":
-                    doori = level - price
-                else:
-                    doori = price - level
-
-                if doori > DOOR:
-                    level_info["door_gaya"] = True
-
-                if level_info["door_gaya"] and not level_info["paas_bataya"] and 0 < doori <= PAAS:
-                    level_info["paas_bataya"] = True
-                    naam = "Swing High" if zone == "GREEN" else "Swing Low"
-                    telegram(f"{zone} ZONE\n{naam} ke paas aa gaya\nLevel: {level}\nAbhi price: {price}\nBTC 5m")
-
-                if not level_info["touch_bataya"] and doori <= 0:
-                    level_info["touch_bataya"] = True
-                    level_info["paas_bataya"] = True
-                    naam = "Swing High" if zone == "GREEN" else "Swing Low"
-                    telegram(f"{zone} ZONE\n{naam} touch/cross kar liya\nLevel: {level}\nAbhi price: {price}\nBTC 5m")
-        except Exception as e:
-            print("Price error", e)
-        time.sleep(1)
-
-def candles():
-    url = "https://data-api.binance.vision/api/v3/klines"
-    data = requests.get(url, params={"symbol": PAIR, "interval": TF, "limit": 300}, timeout=10).json()
+def candles(symbol):
+    r = requests.get(f"{BASE}/fapi/v1/klines",
+                     params={"symbol": symbol, "interval": TF, "limit": 300},
+                     timeout=10)
+    data = r.json()
     return [{"t": c[0], "o": float(c[1]), "h": float(c[2]),
              "l": float(c[3]), "c": float(c[4])} for c in data[:-1]]
 
@@ -122,8 +89,37 @@ def swing_at(cs, i):
     high_bana = b["c"] < a["l"] and b["h"] <= a["h"]
     return low_bana, high_bana
 
-def bot_loop():
-    telegram("Bot chalu ho gaya\nBTC 5m")
+def price_loop(cfg, info):
+    while True:
+        try:
+            if info["level"] is not None:
+                price = live_price(cfg["symbol"])
+                zone = info["zone"]
+                level = info["level"]
+
+                if zone == "GREEN":
+                    doori = level - price
+                else:
+                    doori = price - level
+
+                if doori > cfg["door"]:
+                    info["door_gaya"] = True
+
+                naam = "Swing High" if zone == "GREEN" else "Swing Low"
+
+                if info["door_gaya"] and not info["paas_bataya"] and 0 < doori <= cfg["paas"]:
+                    info["paas_bataya"] = True
+                    telegram(f"{cfg['naam']} {zone} ZONE\n{naam} ke paas aa gaya\nLevel: {level}\nAbhi price: {price}\n{cfg['naam']} {TF}")
+
+                if not info["touch_bataya"] and doori <= 0:
+                    info["touch_bataya"] = True
+                    info["paas_bataya"] = True
+                    telegram(f"{cfg['naam']} {zone} ZONE\n{naam} touch/cross kar liya\nLevel: {level}\nAbhi price: {price}\n{cfg['naam']} {TF}")
+        except Exception as e:
+            print(cfg["naam"], "price error", e)
+        time.sleep(1)
+
+def bot_loop(cfg, info):
     last_candle_time = None
     extreme = None
     last_zone = None
@@ -131,7 +127,7 @@ def bot_loop():
 
     while True:
         try:
-            cs = candles()
+            cs = candles(cfg["symbol"])
             zones = supertrend_zone(cs)
             i = len(cs) - 2
             zone = zones[i + 1]
@@ -139,9 +135,10 @@ def bot_loop():
             if zone != last_zone:
                 extreme = None
                 last_zone = zone
-                level_clear()
+                info.update({"zone": None, "level": None, "door_gaya": False,
+                             "paas_bataya": False, "touch_bataya": False})
                 if not pehli_baar:
-                    telegram(f"Zone change: ab {zone} zone hai\nBTC 5m")
+                    telegram(f"{cfg['naam']} Zone change: ab {zone} zone hai\n{cfg['naam']} {TF}")
 
             if cs[-1]["t"] != last_candle_time:
                 last_candle_time = cs[-1]["t"]
@@ -151,25 +148,42 @@ def bot_loop():
                     price = cs[i]["l"]
                     if extreme is None or price < extreme:
                         if not pehli_baar:
-                            telegram(f"RED ZONE\nNaya Swing Low: {price}\nBTC 5m")
+                            telegram(f"{cfg['naam']} RED ZONE\nNaya Swing Low: {price}\n{cfg['naam']} {TF}")
                         extreme = price
-                        level_set("RED", price)
+                        info.update({"zone": "RED", "level": price, "door_gaya": False,
+                                     "paas_bataya": False, "touch_bataya": False})
 
                 if zone == "GREEN" and high_bana:
                     price = cs[i]["h"]
                     if extreme is None or price > extreme:
                         if not pehli_baar:
-                            telegram(f"GREEN ZONE\nNaya Swing High: {price}\nBTC 5m")
+                            telegram(f"{cfg['naam']} GREEN ZONE\nNaya Swing High: {price}\n{cfg['naam']} {TF}")
                         extreme = price
-                        level_set("GREEN", price)
+                        info.update({"zone": "GREEN", "level": price, "door_gaya": False,
+                                     "paas_bataya": False, "touch_bataya": False})
 
                 pehli_baar = False
         except Exception as e:
-            print("Error", e)
+            print(cfg["naam"], "error", e)
         time.sleep(20)
 
-threading.Thread(target=bot_loop, daemon=True).start()
-threading.Thread(target=price_loop, daemon=True).start()
+def shuruaat():
+    lines = ["Bot chalu ho gaya"]
+    for cfg in PAIRS:
+        try:
+            lines.append(f"{cfg['naam']}: {live_price(cfg['symbol'])}")
+        except Exception as e:
+            lines.append(f"{cfg['naam']}: price nahi mila")
+            print(cfg["naam"], "shuruaat error", e)
+    telegram("\n".join(lines))
+
+shuruaat()
+
+for cfg in PAIRS:
+    info = {"zone": None, "level": None, "door_gaya": False,
+            "paas_bataya": False, "touch_bataya": False}
+    threading.Thread(target=bot_loop, args=(cfg, info), daemon=True).start()
+    threading.Thread(target=price_loop, args=(cfg, info), daemon=True).start()
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))

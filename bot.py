@@ -78,7 +78,7 @@ def swing_at(cs, i):
     return low_bana, high_bana
 
 def bot_loop():
-        telegram("Bot chalu ho gaya\nBTC 5m")
+    telegram("Bot chalu ho gaya\nBTC 5m")
     last_candle_time = None
     extreme = None
     last_zone = None

@@ -3,6 +3,7 @@ from flask import Flask
 
 TOKEN = os.environ["TELEGRAM_TOKEN"]
 CHAT_ID = os.environ["CHAT_ID"]
+NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "")
 PAIR = "BTCUSDT"
 TF = "5m"
 
@@ -13,11 +14,23 @@ def home():
     return "Bot chal raha hai"
 
 def telegram(msg):
+    ntfy(msg)
     try:
         requests.get(f"https://api.telegram.org/bot{TOKEN}/sendMessage",
                      params={"chat_id": CHAT_ID, "text": msg}, timeout=10)
     except Exception as e:
         print("Telegram error", e)
+
+def ntfy(msg):
+    if not NTFY_TOPIC:
+        return
+    try:
+        requests.post(f"https://ntfy.sh/{NTFY_TOPIC}",
+                      data=msg.encode("utf-8"),
+                      headers={"Title": "BTC Swing Alert", "Priority": "high"},
+                      timeout=10)
+    except Exception as e:
+        print("ntfy error", e)
 
 def candles():
     url = "https://data-api.binance.vision/api/v3/klines"
@@ -65,6 +78,7 @@ def swing_at(cs, i):
     return low_bana, high_bana
 
 def bot_loop():
+        telegram("Bot chalu ho gaya\nBTC 5m")
     last_candle_time = None
     extreme = None
     last_zone = None

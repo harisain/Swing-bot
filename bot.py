@@ -4,8 +4,7 @@ from flask import Flask
 TOKEN = os.environ["TELEGRAM_TOKEN"]
 CHAT_ID = os.environ["CHAT_ID"]
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "")
-TF = "5m"
-BASE = "https://fapi.binance.com"
+BASE = "https://api.bybit.com"
 
 PAIRS = [
     {"symbol": "BTCUSDT", "naam": "BTC", "paas": 80, "door": 150},
@@ -38,17 +37,22 @@ def telegram(msg):
         print("Telegram error", e)
 
 def live_price(symbol):
-    r = requests.get(f"{BASE}/fapi/v1/ticker/price",
-                     params={"symbol": symbol}, timeout=5)
-    return float(r.json()["price"])
+    r = requests.get(f"{BASE}/v5/market/tickers",
+                     params={"category": "linear", "symbol": symbol},
+                     timeout=5)
+    data = r.json()
+    return float(data["result"]["list"][0]["lastPrice"])
 
 def candles(symbol):
-    r = requests.get(f"{BASE}/fapi/v1/klines",
-                     params={"symbol": symbol, "interval": TF, "limit": 300},
+    r = requests.get(f"{BASE}/v5/market/kline",
+                     params={"category": "linear", "symbol": symbol,
+                             "interval": "5", "limit": 300},
                      timeout=10)
     data = r.json()
-    return [{"t": c[0], "o": float(c[1]), "h": float(c[2]),
-             "l": float(c[3]), "c": float(c[4])} for c in data[:-1]]
+    rows = data["result"]["list"][::-1]
+    cs = [{"t": int(c[0]), "o": float(c[1]), "h": float(c[2]),
+           "l": float(c[3]), "c": float(c[4])} for c in rows]
+    return cs[:-1]
 
 def supertrend_zone(cs, period=10, mult=3):
     atr = [None] * len(cs)
@@ -96,11 +100,7 @@ def price_loop(cfg, info):
                 price = live_price(cfg["symbol"])
                 zone = info["zone"]
                 level = info["level"]
-
-                if zone == "GREEN":
-                    doori = level - price
-                else:
-                    doori = price - level
+                doori = (level - price) if zone == "GREEN" else (price - level)
 
                 if doori > cfg["door"]:
                     info["door_gaya"] = True
@@ -109,12 +109,12 @@ def price_loop(cfg, info):
 
                 if info["door_gaya"] and not info["paas_bataya"] and 0 < doori <= cfg["paas"]:
                     info["paas_bataya"] = True
-                    telegram(f"{cfg['naam']} {zone} ZONE\n{naam} ke paas aa gaya\nLevel: {level}\nAbhi price: {price}\n{cfg['naam']} {TF}")
+                    telegram(f"{cfg['naam']} {zone} ZONE\n{naam} ke paas aa gaya\nLevel: {level}\nAbhi price: {price}\n{cfg['naam']} 5m")
 
                 if not info["touch_bataya"] and doori <= 0:
                     info["touch_bataya"] = True
                     info["paas_bataya"] = True
-                    telegram(f"{cfg['naam']} {zone} ZONE\n{naam} touch/cross kar liya\nLevel: {level}\nAbhi price: {price}\n{cfg['naam']} {TF}")
+                    telegram(f"{cfg['naam']} {zone} ZONE\n{naam} touch/cross kar liya\nLevel: {level}\nAbhi price: {price}\n{cfg['naam']} 5m")
         except Exception as e:
             print(cfg["naam"], "price error", e)
         time.sleep(1)
@@ -138,7 +138,7 @@ def bot_loop(cfg, info):
                 info.update({"zone": None, "level": None, "door_gaya": False,
                              "paas_bataya": False, "touch_bataya": False})
                 if not pehli_baar:
-                    telegram(f"{cfg['naam']} Zone change: ab {zone} zone hai\n{cfg['naam']} {TF}")
+                    telegram(f"{cfg['naam']} Zone change: ab {zone} zone hai\n{cfg['naam']} 5m")
 
             if cs[-1]["t"] != last_candle_time:
                 last_candle_time = cs[-1]["t"]
@@ -148,7 +148,7 @@ def bot_loop(cfg, info):
                     price = cs[i]["l"]
                     if extreme is None or price < extreme:
                         if not pehli_baar:
-                            telegram(f"{cfg['naam']} RED ZONE\nNaya Swing Low: {price}\n{cfg['naam']} {TF}")
+                            telegram(f"{cfg['naam']} RED ZONE\nNaya Swing Low: {price}\n{cfg['naam']} 5m")
                         extreme = price
                         info.update({"zone": "RED", "level": price, "door_gaya": False,
                                      "paas_bataya": False, "touch_bataya": False})
@@ -157,7 +157,7 @@ def bot_loop(cfg, info):
                     price = cs[i]["h"]
                     if extreme is None or price > extreme:
                         if not pehli_baar:
-                            telegram(f"{cfg['naam']} GREEN ZONE\nNaya Swing High: {price}\n{cfg['naam']} {TF}")
+                            telegram(f"{cfg['naam']} GREEN ZONE\nNaya Swing High: {price}\n{cfg['naam']} 5m")
                         extreme = price
                         info.update({"zone": "GREEN", "level": price, "door_gaya": False,
                                      "paas_bataya": False, "touch_bataya": False})
@@ -168,7 +168,7 @@ def bot_loop(cfg, info):
         time.sleep(20)
 
 def shuruaat():
-    lines = ["Bot chalu ho gaya"]
+    lines = ["Bot chalu ho gaya (Bybit)"]
     for cfg in PAIRS:
         try:
             lines.append(f"{cfg['naam']}: {live_price(cfg['symbol'])}")

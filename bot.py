@@ -6,20 +6,14 @@ CHAT_ID = os.environ["CHAT_ID"]
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "")
 PAIR = "BTCUSDT"
 TF = "5m"
+PAAS = 80
+DOOR = 150
 
 app = Flask(__name__)
 
 @app.route("/")
 def home():
     return "Bot chal raha hai"
-
-def telegram(msg):
-    ntfy(msg)
-    try:
-        requests.get(f"https://api.telegram.org/bot{TOKEN}/sendMessage",
-                     params={"chat_id": CHAT_ID, "text": msg}, timeout=10)
-    except Exception as e:
-        print("Telegram error", e)
 
 def ntfy(msg):
     if not NTFY_TOPIC:
@@ -31,6 +25,57 @@ def ntfy(msg):
                       timeout=10)
     except Exception as e:
         print("ntfy error", e)
+
+def telegram(msg):
+    ntfy(msg)
+    try:
+        requests.get(f"https://api.telegram.org/bot{TOKEN}/sendMessage",
+                     params={"chat_id": CHAT_ID, "text": msg}, timeout=10)
+    except Exception as e:
+        print("Telegram error", e)
+
+level_info = {"zone": None, "level": None, "door_gaya": False,
+              "paas_bataya": False, "touch_bataya": False}
+
+def level_set(zone, level):
+    level_info.update({"zone": zone, "level": level, "door_gaya": False,
+                       "paas_bataya": False, "touch_bataya": False})
+    print("Naya level", zone, level)
+
+def level_clear():
+    level_info.update({"zone": None, "level": None, "door_gaya": False,
+                       "paas_bataya": False, "touch_bataya": False})
+
+def price_loop():
+    while True:
+        try:
+            if level_info["level"] is not None:
+                url = "https://data-api.binance.vision/api/v3/ticker/price"
+                price = float(requests.get(url, params={"symbol": PAIR}, timeout=5).json()["price"])
+                zone = level_info["zone"]
+                level = level_info["level"]
+
+                if zone == "GREEN":
+                    doori = level - price
+                else:
+                    doori = price - level
+
+                if doori > DOOR:
+                    level_info["door_gaya"] = True
+
+                if level_info["door_gaya"] and not level_info["paas_bataya"] and 0 < doori <= PAAS:
+                    level_info["paas_bataya"] = True
+                    naam = "Swing High" if zone == "GREEN" else "Swing Low"
+                    telegram(f"{zone} ZONE\n{naam} ke paas aa gaya\nLevel: {level}\nAbhi price: {price}\nBTC 5m")
+
+                if not level_info["touch_bataya"] and doori <= 0:
+                    level_info["touch_bataya"] = True
+                    level_info["paas_bataya"] = True
+                    naam = "Swing High" if zone == "GREEN" else "Swing Low"
+                    telegram(f"{zone} ZONE\n{naam} touch/cross kar liya\nLevel: {level}\nAbhi price: {price}\nBTC 5m")
+        except Exception as e:
+            print("Price error", e)
+        time.sleep(1)
 
 def candles():
     url = "https://data-api.binance.vision/api/v3/klines"
@@ -94,6 +139,7 @@ def bot_loop():
             if zone != last_zone:
                 extreme = None
                 last_zone = zone
+                level_clear()
                 if not pehli_baar:
                     telegram(f"Zone change: ab {zone} zone hai\nBTC 5m")
 
@@ -107,6 +153,7 @@ def bot_loop():
                         if not pehli_baar:
                             telegram(f"RED ZONE\nNaya Swing Low: {price}\nBTC 5m")
                         extreme = price
+                        level_set("RED", price)
 
                 if zone == "GREEN" and high_bana:
                     price = cs[i]["h"]
@@ -114,6 +161,7 @@ def bot_loop():
                         if not pehli_baar:
                             telegram(f"GREEN ZONE\nNaya Swing High: {price}\nBTC 5m")
                         extreme = price
+                        level_set("GREEN", price)
 
                 pehli_baar = False
         except Exception as e:
@@ -121,6 +169,7 @@ def bot_loop():
         time.sleep(20)
 
 threading.Thread(target=bot_loop, daemon=True).start()
+threading.Thread(target=price_loop, daemon=True).start()
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))

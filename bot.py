@@ -19,12 +19,14 @@ def home():
 
 def ntfy(msg):
     if not NTFY_TOPIC:
+        print("ntfy topic khaali hai")
         return
     try:
-        requests.post(f"https://ntfy.sh/{NTFY_TOPIC}",
-                      data=msg.encode("utf-8"),
-                      headers={"Title": "Swing Alert", "Priority": "high"},
-                      timeout=10)
+        r = requests.post(f"https://ntfy.sh/{NTFY_TOPIC}",
+                          data=msg.encode("utf-8"),
+                          headers={"Title": "Swing Alert", "Priority": "high"},
+                          timeout=10)
+        print("ntfy jawab", r.status_code, r.text[:200])
     except Exception as e:
         print("ntfy error", e)
 

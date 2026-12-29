@@ -8,7 +8,7 @@ BASE = "https://api.bybit.com"
 
 PAIRS = [
     {"symbol": "BTCUSDT", "naam": "BTC", "paas": 80, "door": 150},
-    {"symbol": "XAUUSDT", "naam": "GOLD", "paas": 4, "door": 8},
+    {"symbol": "XAUUSDT", "naam": "GOLD", "paas": 3, "door": 6},
 ]
 
 app = Flask(__name__)
@@ -106,6 +106,7 @@ def price_loop(cfg, info):
 
                 if doori > cfg["door"]:
                     info["door_gaya"] = True
+                    info["paas_bataya"] = False
 
                 naam = "Swing High" if zone == "GREEN" else "Swing Low"
 

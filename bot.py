@@ -22,7 +22,7 @@ def ntfy(msg):
         print("ntfy topic khaali hai")
         return
     try:
-        r = requests.post(f"https://ntfy.sh/{NTFY_TOPIC}",
+        r = requests.post(f"https://ntfy.envs.net/{NTFY_TOPIC}",
                           data=msg.encode("utf-8"),
                           headers={"Title": "Swing Alert", "Priority": "high"},
                           timeout=10)
